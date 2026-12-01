@@ -87,7 +87,7 @@ export interface SaveDocumentInput {
   content_generation: number;
   account_scope: string;
   id: string;
-  title: string;
+  title?: string;
   content_json: string;
   plain_text: string;
   tags: string[];
@@ -205,10 +205,10 @@ export async function createDocument(
   });
 }
 
-export async function moveDocument(id: string, parentId?: string | null): Promise<DocumentRecord> {
-  return invoke<DocumentRecord>('move_document_command', { expectedScope: await expectedScope(),
+export async function moveDocument(id: string, parentId: string | null, scope: string): Promise<DocumentRecord> {
+  return invoke<DocumentRecord>('move_document_command', { expectedScope: scope,
     id,
-    parentId: parentId ?? null,
+    parentId,
   });
 }
 
@@ -265,8 +265,8 @@ export interface BackupPreview {
 export interface BackupImportResult {
   documents: number; folders: number; retained_history: number; first_document_id: string | null;
 }
-export async function exportSpaceBackup(scope: string): Promise<string> {
-  return invoke<string>('export_space_backup_command', { expectedScope: scope });
+export async function exportSpaceBackup(scope: string): Promise<string | null> {
+  return invoke<string | null>('export_space_backup_command', { expectedScope: scope });
 }
 export async function previewSpaceBackup(scope: string, json: string): Promise<BackupPreview> {
   return invoke<BackupPreview>('preview_space_backup_command', { expectedScope: scope, json });

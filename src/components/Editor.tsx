@@ -17,6 +17,9 @@ import { getDocumentStyleCssVars } from '@/lib/documentStyles';
 import { getThemeAccentColor, getThemeBorderColor, getThemeSurfaceColor } from '@/lib/themeStyles';
 import { documentDrafts } from '@/lib/documentDrafts';
 import { ContextMenu } from './ContextMenu';
+import { DocumentOutline } from './DocumentOutline';
+import { parseMarkdownLists } from '@/lib/markdownLists';
+import { Fragment, Slice } from '@tiptap/pm/model';
 
 export type EditorLayout = 'center' | 'left' | 'right';
 
@@ -91,10 +94,6 @@ export function Editor({
     onUpdate: ({ editor }) => {
       if (!editor.isEditable) return;
       const content = editor.getJSON();
-      const title =
-        extractPlainText(content.content?.find((node) => node.type === 'heading')) ||
-        extractPlainText(content).slice(0, 48) ||
-        'Untitled';
 
       onContentChange?.(content);
       onUnsavedChangesChange?.(true);
@@ -104,7 +103,6 @@ export function Editor({
         id: filePath,
         account_scope: accountScope,
         content_generation: acceptedGeneration.current,
-        title,
         content_json: JSON.stringify(content),
         plain_text: extractPlainText(content),
         tags: documentDrafts.get(filePath, accountScope)?.tags ?? [...latestTags.current],
@@ -123,7 +121,18 @@ export function Editor({
         return !['tab', 'escape', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown',
           'home', 'end', 'pageup', 'pagedown', 'shift', 'control', 'alt', 'meta'].includes(key);
       },
-      handlePaste: (view) => !view.editable || !!window.getSelection()?.anchorNode?.parentElement?.closest('[data-module-editing=false]'),
+      handlePaste: (view, event) => {
+        if (!view.editable || window.getSelection()?.anchorNode?.parentElement?.closest('[data-module-editing=false]')) return true;
+        const { $from } = view.state.selection;
+        if ($from.depth !== 1 || $from.parent.type.name !== 'paragraph') return false;
+        const clipboard = event.clipboardData;
+        if (!clipboard || clipboard.getData('text/html')) return false;
+        const blocks = parseMarkdownLists(clipboard.getData('text/plain'));
+        if (!blocks) return false;
+        const content = Fragment.fromArray(blocks.map(node => view.state.schema.nodeFromJSON(node)));
+        view.dispatch(view.state.tr.replaceSelection(new Slice(content, 0, 0)).scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste'));
+        return true;
+      },
       handleDOMEvents: {
         beforeinput: (view, event) => {
           if (view.editable && !window.getSelection()?.anchorNode?.parentElement?.closest('[data-module-editing=false]')) return false;
@@ -260,6 +269,7 @@ export function Editor({
   return (
     <div
       className="document-surface flex h-full min-h-0 flex-col border overflow-hidden"
+      data-document-editor={filePath ? true : undefined}
       style={{
         backgroundColor: getThemeSurfaceColor(theme),
         borderColor: getThemeBorderColor(theme),
@@ -292,8 +302,9 @@ export function Editor({
         ))}
       </div>}
 
-      <div ref={scrollRoot} className={`editor-scroll min-h-0 flex-1 overflow-y-auto relative ${mobile ? "is-mobile" : ""}`} onContextMenu={handleContextMenu}>
-        <EditorContent editor={editor} />
+      <div ref={scrollRoot} className={`editor-scroll min-h-0 flex-1 overflow-y-auto relative ${mobile ? 'is-mobile' : ''}`}>
+        {filePath && <DocumentOutline editor={editor} />}
+        <EditorContent className="editor-content" editor={editor} onContextMenu={handleContextMenu} />
       </div>
 
       <ContextMenu

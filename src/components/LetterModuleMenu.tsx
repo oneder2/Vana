@@ -5,6 +5,7 @@ import type { LetterDesign } from '@/lib/letterpress/model';
 import { exportLetter } from '@/lib/letterpress/export';
 import { letterText } from '@/lib/letterpress/document';
 import { copyText } from '@/lib/clipboard';
+import { isTauriRuntime } from '@/lib/tauriWindow';
 
 export function LetterModuleMenu({ host, design, items, onAction }: {
   host: HTMLElement; design: LetterDesign; items: ContextMenuItem[]; onAction: (id: string) => void;
@@ -18,7 +19,7 @@ export function LetterModuleMenu({ host, design, items, onAction }: {
     lock.current = true; setBusy(true); setNotice('');
     try {
       if (id === 'copy') await copyText(letterText(design));
-      else await exportLetter(design, true);
+      else if (await exportLetter(design, true) === null && isTauriRuntime()) return;
       if (alive.current) setNotice(id === 'copy' ? '文字已复制' : '图片已导出');
     } catch (error) { if (alive.current) setNotice(`操作失败：${error instanceof Error ? error.message : String(error)}`); }
     finally { lock.current = false; if (alive.current) setBusy(false); }

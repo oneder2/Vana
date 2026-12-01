@@ -1,8 +1,10 @@
 {
   "name": "vana",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "private": true,
   "scripts": {
+    "dev:prepare": "node scripts/dev-cache.mjs prepare",
+    "dev:clean": "node scripts/dev-cache.mjs clean",
     "dev": "node scripts/run-vite-dev.mjs",
     "build": "vite build",
     "start": "vite preview --host 0.0.0.0 --port 3000",
@@ -12,7 +14,7 @@
     "test:local-linux": "python3 -m unittest discover -s tests -p local_linux_update_test.py",
     "typecheck": "tsc --noEmit",
     "lint": "npm run typecheck",
-    "check": "npm run lint && cargo check --manifest-path src-tauri/Cargo.toml",
+    "check": "npm run lint && node scripts/dev-cache.mjs prepare && cargo check -j 2 --locked --manifest-path src-tauri/Cargo.toml",
     "tauri": "node scripts/run-tauri.mjs",
     "tauri:dev": "node scripts/run-tauri.mjs dev",
     "tauri:build": "node scripts/run-tauri.mjs build",
@@ -21,7 +23,7 @@
     "tauri:build:windows": "node scripts/run-tauri.mjs build --target x86_64-pc-windows-msvc",
     "tauri:build:android:full": "node scripts/run-tauri.mjs android build",
     "test": "node --import tsx --test tests/*.test.ts",
-    "test:native": "cargo test -j 2 --locked --manifest-path tests/native-core/Cargo.toml",
+    "test:native": "node scripts/dev-cache.mjs prepare && cargo test -j 2 --locked --manifest-path tests/native-core/Cargo.toml",
     "test:sync": "python3 scripts/test-supabase-protocol.py"
   },
   "dependencies": {
@@ -43,6 +45,7 @@
     "docx": "^9.5.1",
     "html2pdf.js": "^0.14.0",
     "lucide-react": "^0.562.0",
+    "marked": "17.0.6",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
     "typescript": "^5.9.3"

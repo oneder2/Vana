@@ -134,7 +134,7 @@ pub struct SaveDocumentInput {
     pub content_generation: i64,
     pub account_scope: String,
     pub id: String,
-    pub title: String,
+    pub title: Option<String>,
     pub content_json: String,
     pub plain_text: String,
     pub tags: Vec<String>,

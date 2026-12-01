@@ -6,6 +6,7 @@
 | --- | --- |
 | `bash scripts/check-build-ready.sh` | 版本、已跟踪敏感文件、类型、行为测试、原生领域、SQL 协议、生产构建、图标、官网与依赖审计 |
 | `bash scripts/check-build-ready.sh --hosted` | 在上述检查后，额外只读检查构建所用 Supabase 的 Auth / schema |
+| `npm run dev:prepare` / `npm run dev:clean -- --deps` | 配置仓库外的本地构建缓存、清除生成文件及按需移除前端依赖，见 [本地构建环境](../docs/LOCAL_BUILD_SETUP.md) |
 | `npm run tauri:dev` / `npm run tauri:dev:android` | 原生开发；Android 开发入口处理 dev server 与 adb reverse |
 | `npm run tauri:build` / `npm run tauri:build:android` | 生产构建；`run-tauri.mjs` 负责环境、产物归档与平台差异 |
 | `npm run desktop:install` | Linux x86_64 当前用户安装正式版，设置桌面登录自启与每小时自动更新，见 [本机安装](../docs/LOCAL_DESKTOP.md) |

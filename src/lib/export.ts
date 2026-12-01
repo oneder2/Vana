@@ -625,7 +625,7 @@ export async function exportToPDF(
     const images = await prepareLetterImages(content);
     if (isTauriEnvironment()) {
       const typstSource = convertJSONToTypst(content, theme, filename, images);
-      return await invoke<string>('export_pdf_with_typst', {
+      return await invoke<string | null>('export_pdf_with_typst', {
         filename,
         typstSource,
         images: [...images.values()].map(image => Array.from(image.bytes)),
@@ -703,7 +703,7 @@ export async function exportToDOCX(
   content: JSONContent,
   theme: Theme,
   filename: string
-): Promise<string> {
+): Promise<string | null> {
   const paragraphs: Paragraph[] = [];
   const images = await prepareLetterImages(content);
   const tokens = getDocumentStyleTokens(theme);
@@ -875,19 +875,16 @@ export async function exportToDOCX(
     ],
   });
 
-  // 生成 DOCX 并保存到 Documents/vana
   const blob = await Packer.toBlob(doc);
   const arrayBuffer = await blob.arrayBuffer();
   const bytes = Array.from(new Uint8Array(arrayBuffer));
 
   try {
-    const savedPath = await invoke<string>('save_export_file', {
+    return await invoke<string | null>('save_export_file', {
       filename,
       content: bytes,
       fileType: 'docx',
     });
-    console.log('DOCX 已保存到:', savedPath);
-    return savedPath;
   } catch (error) {
     console.error('保存 DOCX 失败:', error);
     throw new Error(`保存 DOCX 失败: ${error}`);
@@ -917,44 +914,48 @@ function convertInlineMarkdown(node: JSONContent): string {
   return (node.content || []).map(convertInlineMarkdown).join('');
 }
 
-export function exportToMarkdown(content: JSONContent): string {
-  if (!content.content || !Array.isArray(content.content)) {
-    return '';
-  }
-
-  const blocks = content.content.map((block) => {
-    const inline = convertInlineMarkdown(block);
-    const plainText = extractTextFromJSON(block);
-
-    switch (block.type) {
-      case 'heading': {
-        const level = exportHeadingLevel(block.attrs?.level);
-        return `${'#'.repeat(level)} ${inline || plainText}`;
-      }
-      case 'blockquote':
-        return `> ${inline || plainText}`;
-      case 'codeBlock':
-        return `\`\`\`\n${plainText}\n\`\`\``;
-      case 'bulletList':
-        return (block.content || [])
-          .map((item) => `- ${convertInlineMarkdown(item) || extractTextFromJSON(item)}`)
-          .join('\n');
-      case 'orderedList':
-        return (block.content || [])
-          .map((item, index) => `${index + 1}. ${convertInlineMarkdown(item) || extractTextFromJSON(item)}`)
-          .join('\n');
-      case 'paragraph':
-      default:
-        return inline || plainText;
-    }
-  });
-
-  return blocks.join('\n\n').trim();
+function renderMarkdownList(block: JSONContent): string {
+  const ordered = block.type === 'orderedList';
+  const numbering = block.attrs?.start;
+  const start = Number.isInteger(numbering) && numbering >= 0 ? numbering : 1;
+  return (block.content ?? []).map((item, index) => {
+    const marker = ordered ? `${Math.min(start + index, 999_999_999)}. ` : '- ';
+    const parts = (item.content ?? []).map((child, index) => {
+      const separator = index === 0 ? '' : child.type === 'orderedList' || child.type === 'bulletList' ? '\n' : '\n\n';
+      return separator + renderMarkdownBlock(child);
+    });
+    const [first, ...lines] = parts.join('').split('\n');
+    const indent = ' '.repeat(marker.length);
+    return [marker + first, ...lines.map(line => line ? indent + line : '')].join('\n');
+  }).join('\n');
 }
 
-export async function saveMarkdownExport(filename: string, markdown: string): Promise<string> {
+function renderMarkdownBlock(block: JSONContent): string {
+  if (block.type === 'bulletList' || block.type === 'orderedList') return renderMarkdownList(block);
+  const inline = convertInlineMarkdown(block);
+  const plainText = extractTextFromJSON(block);
+
+  switch (block.type) {
+    case 'heading': {
+      const level = exportHeadingLevel(block.attrs?.level);
+      return `${'#'.repeat(level)} ${inline || plainText}`;
+    }
+    case 'blockquote':
+      return `> ${inline || plainText}`;
+    case 'codeBlock':
+      return `\`\`\`\n${plainText}\n\`\`\``;
+    default:
+      return inline || plainText;
+  }
+}
+
+export function exportToMarkdown(content: JSONContent): string {
+  return (content.content ?? []).map(renderMarkdownBlock).join('\n\n').trim();
+}
+
+export async function saveMarkdownExport(filename: string, markdown: string): Promise<string | null> {
   const bytes = Array.from(new TextEncoder().encode(markdown));
-  return invoke<string>('save_export_file', {
+  return invoke<string | null>('save_export_file', {
     filename,
     content: bytes,
     fileType: 'md',

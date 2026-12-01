@@ -10,15 +10,26 @@ mod db;
 mod document_content;
 mod export_file;
 mod keychain;
+mod release_updates;
 mod storage;
 mod typst_export;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_dialog::init());
+    builder
         .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             commands::get_platform,
+            commands::check_release_update,
+            commands::open_release_download,
             commands::get_workspace_path,
             commands::ensure_workspace_initialized,
             commands::get_app_state_command,

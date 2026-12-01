@@ -4,10 +4,10 @@ import { DocumentDraftStore, type DraftEvent } from '../src/lib/documentDrafts';
 import type { DocumentRecord, SaveDocumentInput } from '../src/lib/api';
 
 function input(id: string, text = id, tags = [id]): SaveDocumentInput {
-  return { content_generation: 0, account_scope: 'guest', id, title: text, content_json: JSON.stringify({ type: 'doc', content: [] }), plain_text: text, tags };
+  return { content_generation: 0, account_scope: 'guest', id, content_json: JSON.stringify({ type: 'doc', content: [] }), plain_text: text, tags };
 }
 function record(value: SaveDocumentInput): DocumentRecord {
-  return { ...value, node_kind: 'document', parent_id: null, depth: 0, status: 'active',
+  return { ...value, title: value.title ?? 'Untitled', node_kind: 'document', parent_id: null, depth: 0, status: 'active',
     is_favorite: false, is_template: false, created_at: '', updated_at: '', archived_at: null, deleted_at: null };
 }
 

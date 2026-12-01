@@ -10,12 +10,15 @@ import { createContext, useContext, useState, useEffect, ReactNode } from 'react
 import { Theme, ThemeId, getTheme, DEFAULT_THEME, THEMES } from '@/lib/themes';
 import { applyTheme } from '@/lib/atmosphere';
 import { getThemeAccentColor, getThemeBgColor, getThemeBorderColor, getThemeMutedColor, getThemeSurfaceColor, getThemeTextColor } from '@/lib/themeStyles';
+import { WRITING_FONTS, type WritingFont } from '@/lib/writingFonts';
 
 // 主题上下文类型
 interface ThemeContextType {
   theme: Theme;
   themeId: ThemeId;
   setTheme: (themeId: ThemeId) => void;
+  writingFont: WritingFont;
+  setWritingFont: (font: WritingFont) => void;
 }
 
 // 创建主题上下文
@@ -40,6 +43,20 @@ export function ThemeProvider({ children, initialTheme = DEFAULT_THEME }: ThemeP
     return initialTheme;
   });
   const theme = getTheme(themeId);
+  const [writingFont, setWritingFont] = useState<WritingFont>(() => {
+    try {
+      const saved = localStorage.getItem('vana-writing-font');
+      if (saved && Object.hasOwn(WRITING_FONTS, saved)) return saved as WritingFont;
+    } catch { /* The theme font remains available. */ }
+    return 'theme';
+  });
+
+  useEffect(() => {
+    const family = WRITING_FONTS[writingFont].family;
+    if (family) document.documentElement.style.setProperty('--writing-font', family);
+    else document.documentElement.style.removeProperty('--writing-font');
+    try { localStorage.setItem('vana-writing-font', writingFont); } catch { /* Session-only preference. */ }
+  }, [writingFont]);
 
   // 当主题 ID 改变时，更新主题对象并应用到 DOM
   useEffect(() => {
@@ -56,7 +73,7 @@ export function ThemeProvider({ children, initialTheme = DEFAULT_THEME }: ThemeP
   };
 
   return (
-    <ThemeContext.Provider value={{ theme, themeId, setTheme }}>
+    <ThemeContext.Provider value={{ theme, themeId, setTheme, writingFont, setWritingFont }}>
       {children}
     </ThemeContext.Provider>
   );

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import net from "node:net";
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
+import { prepareBuildCache } from "./dev-cache.mjs";
 
 const repoRoot = process.cwd();
 const localPkgConfig = path.join(repoRoot, "scripts", "pkgconfig");
@@ -10,6 +11,11 @@ const nativeLinuxTarget = process.arch === "x64" ? "x86_64-unknown-linux-gnu" : 
 const tauriConfigPath = path.join(repoRoot, "src-tauri", "tauri.conf.json");
 const cargoConfigPath = path.join(repoRoot, "src-tauri", "Cargo.toml");
 const rawArgs = process.argv.slice(2);
+const tauriCli = path.join(repoRoot, "node_modules", "@tauri-apps", "cli", "tauri.js");
+if (!fs.existsSync(tauriCli)) {
+  console.error("请先运行 npm ci --prefer-offline 安装开发依赖。");
+  process.exit(1);
+}
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) {
@@ -79,7 +85,7 @@ function normalizeArgs(args) {
 
     if (arg === "--target" && nextArg === nativeLinuxTarget) {
       console.warn(
-        `[run-tauri] 检测到本机 Linux 原生 target (${nativeLinuxTarget})，已移除冗余 --target，统一输出到 src-tauri/target/release`
+        `[run-tauri] 已移除冗余的 Linux 本机 target (${nativeLinuxTarget})，使用当前 Cargo target 目录`
       );
       index += 1;
       continue;
@@ -87,7 +93,7 @@ function normalizeArgs(args) {
 
     if (arg === `--target=${nativeLinuxTarget}`) {
       console.warn(
-        `[run-tauri] 检测到本机 Linux 原生 target (${nativeLinuxTarget})，已移除冗余 --target，统一输出到 src-tauri/target/release`
+        `[run-tauri] 已移除冗余的 Linux 本机 target (${nativeLinuxTarget})，使用当前 Cargo target 目录`
       );
       continue;
     }
@@ -188,14 +194,16 @@ function getDesktopContext(args) {
   return { platform: "linux", arch: "x64", targetTriple: targetTriple ?? nativeLinuxTarget };
 }
 
+const desktopCargoRoot = env.CARGO_TARGET_DIR
+  ? path.resolve(repoRoot, env.CARGO_TARGET_DIR)
+  : path.join(repoRoot, "src-tauri", "target");
+if (env.CARGO_TARGET_DIR) env.CARGO_TARGET_DIR = desktopCargoRoot;
+
 function buildDesktopTargetRoot(targetTriple) {
-  if (targetTriple) {
-    return path.join(repoRoot, "src-tauri", "target", targetTriple, "release");
-  }
-  return path.join(repoRoot, "src-tauri", "target", "release");
+  return path.join(desktopCargoRoot, ...(targetTriple ? [targetTriple] : []), "release");
 }
 
-function collectAndroidArtifacts() {
+function collectAndroidArtifacts(args) {
   const tauriConfig = readJson(tauriConfigPath);
   const version = tauriConfig.version;
   const distDir = path.join(repoRoot, "dist", "android");
@@ -203,6 +211,8 @@ function collectAndroidArtifacts() {
   const releaseDir = path.join(outputDir, "apk", "universal", "release");
   const bundleDir = path.join(outputDir, "bundle", "universalRelease");
   const debugDir = path.join(outputDir, "apk", "arm64", "debug");
+  const disabled = option => args.includes(`${option}=false`) ||
+    args.some((arg, index) => arg === option && args[index + 1] === "false");
 
   cleanDir(distDir);
 
@@ -212,17 +222,20 @@ function collectAndroidArtifacts() {
   const releaseAab = path.join(bundleDir, "app-universal-release.aab");
   const arm64DebugApk = path.join(debugDir, "app-arm64-debug.apk");
 
-  if (copyIfExists(signedReleaseApk, path.join(distDir, `vana-${version}-android-release.apk`))) {
-    copied.push({ label: "Signed release APK", path: path.join(distDir, `vana-${version}-android-release.apk`) });
-  } else if (copyIfExists(unsignedReleaseApk, path.join(distDir, `vana-${version}-android-release-unsigned.apk`))) {
-    copied.push({ label: "Unsigned release APK", path: path.join(distDir, `vana-${version}-android-release-unsigned.apk`) });
+  if (!disabled("--apk")) {
+    if (copyIfExists(signedReleaseApk, path.join(distDir, `vana-${version}-android-release.apk`))) {
+      copied.push({ label: "Signed release APK", path: path.join(distDir, `vana-${version}-android-release.apk`) });
+    } else if (copyIfExists(unsignedReleaseApk, path.join(distDir, `vana-${version}-android-release-unsigned.apk`))) {
+      copied.push({ label: "Unsigned release APK", path: path.join(distDir, `vana-${version}-android-release-unsigned.apk`) });
+    }
   }
 
-  if (copyIfExists(releaseAab, path.join(distDir, `vana-${version}-android-release.aab`))) {
+  if (!disabled("--aab") && copyIfExists(releaseAab, path.join(distDir, `vana-${version}-android-release.aab`))) {
     copied.push({ label: "Release AAB", path: path.join(distDir, `vana-${version}-android-release.aab`) });
   }
 
-  if (copyIfExists(arm64DebugApk, path.join(distDir, `vana-${version}-android-debug-arm64.apk`))) {
+  if (!disabled("--apk") && (args.includes("--debug") || args.includes("-d")) &&
+      copyIfExists(arm64DebugApk, path.join(distDir, `vana-${version}-android-debug-arm64.apk`))) {
     copied.push({ label: "Debug APK", path: path.join(distDir, `vana-${version}-android-debug-arm64.apk`) });
   }
 
@@ -257,42 +270,19 @@ function collectDesktopArtifacts(args) {
 
   const copied = [];
   const candidatesByKind = new Map();
-  for (const filePath of walkFiles(bundleRoot)) {
+  for (const filePath of args.includes("--no-bundle") ? [] : walkFiles(bundleRoot)) {
     const classification = classifyDesktopBundle(filePath, context.platform);
-    if (!classification) {
+    if (!classification || (customBundles && !customBundles.includes(path.basename(path.dirname(filePath))))) {
       continue;
     }
-    const existing = candidatesByKind.get(classification.kind);
-    const lower = filePath.toLowerCase();
-    const matchesCurrentVersion = lower.includes(version.toLowerCase());
+    const lower = path.basename(filePath).toLowerCase();
+    if (!lower.includes(version.toLowerCase())) continue;
     const matchesCurrentProduct = lower.includes(productName.replace(/\s+/g, "_")) || lower.includes(productName);
-
-    if (!existing) {
-      candidatesByKind.set(classification.kind, {
-        classification,
-        filePath,
-        matchesCurrentVersion,
-        matchesCurrentProduct,
-      });
-      continue;
-    }
-
-    const shouldReplace =
-      (matchesCurrentVersion && !existing.matchesCurrentVersion) ||
-      (matchesCurrentVersion === existing.matchesCurrentVersion &&
-        matchesCurrentProduct &&
-        !existing.matchesCurrentProduct) ||
-      (matchesCurrentVersion === existing.matchesCurrentVersion &&
-        matchesCurrentProduct === existing.matchesCurrentProduct &&
-        fs.statSync(filePath).mtimeMs > fs.statSync(existing.filePath).mtimeMs);
-
-    if (shouldReplace) {
-      candidatesByKind.set(classification.kind, {
-        classification,
-        filePath,
-        matchesCurrentVersion,
-        matchesCurrentProduct,
-      });
+    const existing = candidatesByKind.get(classification.kind);
+    if (!existing || (matchesCurrentProduct && !existing.matchesCurrentProduct) ||
+        (matchesCurrentProduct === existing.matchesCurrentProduct &&
+          fs.statSync(filePath).mtimeMs > fs.statSync(existing.filePath).mtimeMs)) {
+      candidatesByKind.set(classification.kind, { classification, filePath, matchesCurrentProduct });
     }
   }
 
@@ -320,11 +310,32 @@ function collectDesktopArtifacts(args) {
 }
 
 const args = normalizeArgs(rawArgs);
-const isAndroidDev = args.length >= 2 && args[0] === "android" && args[1] === "dev";
-const isAndroidBuild = args.length >= 2 && args[0] === "android" && args[1] === "build";
-const isDesktopDev = args.length > 0 && args[0] === "dev";
-const isDesktopBuild = args.length > 0 && args[0] === "build" && !isAndroidBuild;
-const shouldRecoverLinuxAppImage = isLinux && isDesktopBuild && getDesktopContext(args).platform === "linux";
+const isCliQuery = args.some(arg => ["-h", "--help", "-V", "--version"].includes(arg));
+const isAndroidDev = !isCliQuery && args[0] === "android" && args[1] === "dev";
+const isAndroidBuild = !isCliQuery && args[0] === "android" && args[1] === "build";
+const isDesktopDev = !isCliQuery && args[0] === "dev";
+const isDesktopBuild = !isCliQuery && args[0] === "build";
+const bundleOption = args.findIndex(arg => arg === "--bundles" || arg === "-b" || arg.startsWith("--bundles="));
+let customBundles;
+if (bundleOption >= 0) {
+  const values = [];
+  const inline = args[bundleOption].split("=")[1];
+  if (inline) values.push(inline);
+  for (const value of args.slice(bundleOption + 1)) {
+    if (value.startsWith("-")) break;
+    values.push(value);
+  }
+  customBundles = values.flatMap(value => value.split(","));
+}
+const shouldRecoverLinuxAppImage = isLinux && isDesktopBuild && !args.includes("--no-bundle")
+  && (!customBundles || customBundles.includes("appimage"))
+  && getDesktopContext(args).platform === "linux";
+
+if (isAndroidDev || isAndroidBuild) {
+  prepareBuildCache({ android: true });
+} else if ((isDesktopDev || isDesktopBuild) && !env.CARGO_TARGET_DIR) {
+  prepareBuildCache();
+}
 
 if (isDesktopDev) {
   const devPort = Number.parseInt(process.env.PORT || "3000", 10);
@@ -339,10 +350,7 @@ if (isDesktopDev) {
 function getExpectedAppImagePath() {
   const tauriConfig = readJson(tauriConfigPath);
   return path.join(
-    repoRoot,
-    "src-tauri",
-    "target",
-    "release",
+    buildDesktopTargetRoot(null),
     "bundle",
     "appimage",
     `${tauriConfig.productName}_${tauriConfig.version}_amd64.AppImage`
@@ -350,7 +358,7 @@ function getExpectedAppImagePath() {
 }
 
 function ensureAppImageDesktopIcon() {
-  const bundleDir = path.join(repoRoot, "src-tauri", "target", "release", "bundle", "appimage");
+  const bundleDir = path.join(buildDesktopTargetRoot(null), "bundle", "appimage");
   if (!fs.existsSync(bundleDir)) {
     return null;
   }
@@ -444,20 +452,11 @@ if (isAndroidDev) {
   }
 }
 
-const child =
-  process.platform === "win32"
-    ? spawn("cmd.exe", ["/d", "/s", "/c", "npx", "tauri", ...args], {
-        cwd: repoRoot,
-        env,
-        stdio: "inherit",
-        shell: false,
-      })
-    : spawn("npx", ["tauri", ...args], {
-        cwd: repoRoot,
-        env,
-        stdio: "inherit",
-        shell: false,
-      });
+const child = spawn(process.execPath, [tauriCli, ...args], {
+  cwd: repoRoot,
+  env,
+  stdio: "inherit",
+});
 
 let finalized = false;
 function finalizeChild(code, signal) {
@@ -480,7 +479,7 @@ function finalizeChild(code, signal) {
   }
 
   if (finalCode === 0 && isAndroidBuild) {
-    const copiedArtifacts = collectAndroidArtifacts();
+    const copiedArtifacts = collectAndroidArtifacts(args);
     if (copiedArtifacts.length > 0) {
       console.log("\n[run-tauri] Android artifacts");
       for (const artifact of copiedArtifacts) {

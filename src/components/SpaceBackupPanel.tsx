@@ -42,7 +42,7 @@ export function SpaceBackupPanel({ scope, disabled, onBusyChange, onImported }: 
       <button disabled={disabled || busy} className="ui-button ui-button-primary" onClick={() => void perform(async captured => {
         await documentDrafts.flushAll();
         const saved = await exportSpaceBackup(captured);
-        if (activeScope.current !== captured) return;
+        if (!saved || activeScope.current !== captured) return;
         setPath(saved); setMessage('备份已保存。建议另存到其他设备或存储位置。');
       })}><Download size={16} />导出空间备份</button>
       <button disabled={disabled || busy} className="ui-button" onClick={() => file.current?.click()}><FileCheck2 size={16} />选择备份并预览</button>

@@ -88,6 +88,7 @@ pub fn save_document(app: &AppHandle, input: SaveDocumentInput) -> Result<Docume
         )
         .context("文档不存在")?;
     let existing = get_document_from_conn(&conn, &input.id)?.context("文档不存在")?;
+    let title = input.title.as_deref().unwrap_or(&existing.title);
     let mut normalized_tags: Vec<_> = input
         .tags
         .iter()
@@ -99,7 +100,7 @@ pub fn save_document(app: &AppHandle, input: SaveDocumentInput) -> Result<Docume
     validate_content(&input.content_json)?;
     let same_body = serde_json::from_str::<serde_json::Value>(&existing.content_json)?
         == serde_json::from_str::<serde_json::Value>(&input.content_json)?;
-    if existing.title == input.title
+    if existing.title == title
         && same_body
         && existing.plain_text == input.plain_text
         && existing.tags == normalized_tags
@@ -110,12 +111,11 @@ pub fn save_document(app: &AppHandle, input: SaveDocumentInput) -> Result<Docume
     }
     if generation != input.content_generation {
         // A queued in-memory edit predating a pull cannot overwrite the newly applied remote version.
-        validate_content(&input.content_json)?;
         ensure_document_content_size(&input.content_json)?;
         ensure_document_count_capacity(&conn, 1)?;
         let id = Uuid::new_v4().to_string();
         let now = now_iso();
-        let title = format!("{}（编辑期间的同步冲突副本）", input.title);
+        let title = format!("{title}（编辑期间的同步冲突副本）");
         conn.execute("INSERT INTO documents(id,title,node_kind,depth,content_json,plain_text,status,created_at,updated_at)
             VALUES (?1,?2,'document',0,?3,?4,'active',?5,?5)",params![id,title,input.content_json,input.plain_text,now])?;
         replace_document_tags(&conn, &id, &input.tags)?;
@@ -130,30 +130,14 @@ pub fn save_document(app: &AppHandle, input: SaveDocumentInput) -> Result<Docume
     let now = now_iso();
     ensure_write_budget(&conn)?;
 
-    let existing_document: Option<(String, String, String, String)> = conn
-        .query_row(
-            "SELECT node_kind, title, content_json, plain_text FROM documents WHERE id = ?1",
-            params![input.id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )
-        .optional()?;
-
-    anyhow::ensure!(existing_document.is_some(), "文档不存在");
-    validate_content(&input.content_json)?;
-    let is_document = existing_document
-        .as_ref()
-        .map(|(node_kind, _, _, _)| node_kind == "document")
-        .unwrap_or(true);
-    if is_document {
+    if existing.node_kind == "document" {
         ensure_document_content_size(&input.content_json)?;
-        let old_size = existing_document
-            .as_ref()
-            .map(|(_, title, content, plain)| {
-                estimate_document_storage_bytes(title, content, plain)
-            })
-            .unwrap_or(0);
-        let new_size =
-            estimate_document_storage_bytes(&input.title, &input.content_json, &input.plain_text);
+        let old_size = estimate_document_storage_bytes(
+            &existing.title,
+            &existing.content_json,
+            &existing.plain_text,
+        );
+        let new_size = estimate_document_storage_bytes(title, &input.content_json, &input.plain_text);
         ensure_total_storage_capacity(&conn, new_size as isize - old_size as isize)?;
     }
 
@@ -165,7 +149,7 @@ pub fn save_document(app: &AppHandle, input: SaveDocumentInput) -> Result<Docume
         ",
         params![
             input.id,
-            input.title,
+            title,
             input.content_json,
             input.plain_text,
             now
@@ -175,11 +159,7 @@ pub fn save_document(app: &AppHandle, input: SaveDocumentInput) -> Result<Docume
     replace_document_tags(&conn, &input.id, &input.tags)?;
     queue_job(&conn, "document", &input.id, "update", &input.content_json)?;
 
-    if existing_document
-        .as_ref()
-        .map(|(_, _, content, _)| content.as_str())
-        != Some(input.content_json.as_str())
-    {
+    if existing.content_json != input.content_json {
         append_history(&conn, &input.id, &input.content_json)?;
     }
 

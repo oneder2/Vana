@@ -24,6 +24,8 @@ mod export_file;
 mod document_content;
 #[path = "../../../src-tauri/src/auth.rs"]
 mod auth;
+#[path = "../../../src-tauri/src/release_updates.rs"]
+mod release_updates;
 
 // Test-only OS-store substitute; the production binary has no plaintext fallback.
 mod credentials {
@@ -73,7 +75,7 @@ mod regressions {
         }
     }
     fn input(d: &DocumentRecord, text: &str) -> SaveDocumentInput {
-        SaveDocumentInput {content_generation:d.content_generation,account_scope:d.account_scope.clone(),id:d.id.clone(),title:text.into(),
+        SaveDocumentInput {content_generation:d.content_generation,account_scope:d.account_scope.clone(),id:d.id.clone(),title:Some(text.into()),
             content_json:serde_json::json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":text}]}]}).to_string(),plain_text:text.into(),tags:vec![text.into()]}
     }
     fn configure(app: &AppHandle) {
@@ -587,6 +589,39 @@ mod regressions {
             tags: vec![text.into()],
         }
     }
+    #[test]
+    fn body_and_tag_saves_keep_the_last_explicit_title() {
+        let app = app();
+        let document = create(&app, "guest", "document", None);
+        let heading = serde_json::json!({"type":"doc","content":[{
+            "type":"heading","attrs":{"level":1},"content":[{"type":"text","text":"正文小标题"}]
+        }]}).to_string();
+        let draft = serde_json::from_value::<SaveDocumentInput>(serde_json::json!({
+            "id": document.id, "account_scope": "guest", "content_generation": document.content_generation,
+            "content_json": heading, "plain_text": "正文小标题", "tags": []
+        })).unwrap();
+        let saved = save_document(&app, draft.clone()).unwrap();
+        assert_eq!(saved.title, document.title);
+        assert_eq!(saved.content_json, heading);
+
+        let renamed = save_document(&app, SaveDocumentInput {
+            title: Some("手动命名".into()),
+            ..draft.clone()
+        }).unwrap();
+        assert_eq!(renamed.title, "手动命名");
+
+        let updated = save_document(&app, SaveDocumentInput {
+            tags: vec!["标签".into()],
+            ..draft
+        }).unwrap();
+        assert_eq!(updated.title, "手动命名");
+        assert_eq!(updated.tags, vec!["标签"]);
+        let reopened = get_document(&app, &document.id).unwrap().unwrap();
+        assert_eq!(reopened.title, "手动命名");
+        assert_eq!(reopened.content_json, heading);
+        std::fs::remove_dir_all(app.0).unwrap();
+    }
+
     #[test]
     fn reading_and_identical_saves_do_not_change_timestamp_outbox_or_history() {
         let app = app();

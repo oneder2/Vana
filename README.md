@@ -1,6 +1,6 @@
 # Vana
 
-当前源码版本为 0.8.1，正式下载以 GitHub Release 为准。基于 Tauri v2、Vite、React、Tiptap、SQLite 的本地优先文档应用，支持可选 Supabase 同步。
+当前源码版本为 0.8.2，正式下载以 GitHub Release 为准。基于 Tauri v2、Vite、React、Tiptap、SQLite 的本地优先文档应用，支持可选 Supabase 同步。
 
 一个给文字工作者玩的写作玩具：让文字写得顺手，也能拥有好玩的形式。离线空间、修改记录和可携带备份支撑日常写作。0.8.x 增加新功能，0.9.x 完成最后一轮前端界面优化，随后发布 1.0.0，见 [开发路线](docs/ROADMAP.md)。
 
@@ -32,7 +32,7 @@ SQLite 与云端正文均为明文；当前版本不提供端到端加密。详�
 1. 可直接以访客身份写作；登录后进入独立账号空间。账号页可复制本机文档到账号；设置的高级选项可恢复旧数据库。
 2. 从独立账号页使用邮箱/密码登录或注册；账号页提供登录状态与退出，同步自动执行。内置公共服务需要构建时配置；高级配置可连接自有 Supabase 项目。
 3. 用文档库创建文档或分组；本分支正文直接编辑并自动保存。手机顶部合并路径与标题，点标题打开文档属性，可查看完整路径和修改记录；文字冲印、信稿和角色对话卡从“插入”进入。
-4. 从文件菜单导出 PDF、DOCX 或 Markdown；Android 会打开系统分享界面。
+4. 从文件菜单导出 PDF、DOCX 或 Markdown。桌面端可选择保存位置并修改文件名，Android 通过系统分享导出。
 5. 回收站节点的右键菜单支持恢复和永久删除。永久删除保留云同步删除标记，正文与历史不可恢复。
 6. 设置中的空间备份可导出当前空间，或预览备份后复制导入；备份不包含账号会话。本分支手机文档属性中的“查看同步副本”可查看冲突，标记已查看后仍保留副本。
 
@@ -55,7 +55,7 @@ python3 scripts/test-supabase-protocol.py  # 需要 Docker
 
 ## 文档
 
-[文档索引](docs/README.md) · [0.8.1 更新说明](docs/RELEASE_NOTES_0.8.1.md) · [公开发布记录](docs/RELEASE_0.8.0_2026-10-19.md) · [变更记录](docs/CHANGELOG.md)
+[文档索引](docs/README.md) · [0.8.2 更新说明](docs/RELEASE_NOTES_0.8.2.md) · [公开发布记录](docs/RELEASE_0.8.0_2026-10-19.md) · [变更记录](docs/CHANGELOG.md)
 
 - [当前架构、同步契约与安全边界](docs/ARCHITECTURE.md)
 - [产品方向](docs/PRODUCT_DIRECTION.md) · [界面与账号优化](docs/archive/UIUX_REFINEMENT_2026-10-13.md) · [空间备份格式](docs/BACKUP_FORMAT.md) · [会话与渲染安全](docs/SESSION_SECURITY.md)

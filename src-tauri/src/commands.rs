@@ -13,6 +13,9 @@ use crate::typst_export::compile_typst_source_to_pdf;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
+#[cfg(desktop)]
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AtmosphereConfig {
@@ -20,6 +23,22 @@ pub struct AtmosphereConfig {
 }
 
 use crate::db::SearchResult;
+
+#[tauri::command]
+pub async fn check_release_update(
+    app: AppHandle,
+) -> Result<crate::release_updates::ReleaseUpdate, String> {
+    crate::release_updates::check(&app.package_info().version.to_string())
+        .await
+        .map_err(|_| "无法读取最新版本，请稍后重试。".to_owned())
+}
+
+#[tauri::command]
+pub async fn open_release_download(app: AppHandle) -> Result<(), String> {
+    app.opener()
+        .open_url("https://github.com/oneder2/Vana/releases/latest", None::<&str>)
+        .map_err(|_| "无法打开版本下载页。".to_owned())
+}
 
 #[tauri::command]
 pub fn get_platform() -> Result<String, String> {
@@ -110,11 +129,13 @@ pub fn restore_document_history_command(
 }
 
 #[tauri::command]
-pub async fn export_space_backup_command(app: AppHandle, expected_scope: String) -> Result<String, String> {
+pub async fn export_space_backup_command(app: AppHandle, expected_scope: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let json = db::export_space_backup(&app, &expected_scope).map_err(|e| e.to_string())?;
-        crate::export_file::save_backup(&export_dir(&app)?, "Vana-space", &json)
-            .map(|path| path.to_string_lossy().into_owned())
+        save_export(&app, "Vana-space", crate::export_file::BACKUP_SUFFIX, || {
+            db::export_space_backup(&app, &expected_scope)
+                .map(String::into_bytes)
+                .map_err(|error| error.to_string())
+        })
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -481,13 +502,16 @@ pub async fn import_master_key_command(app: AppHandle, key_base64: String) -> Re
 }
 
 #[tauri::command]
-pub fn save_export_file(
+pub async fn save_export_file(
     app: AppHandle,
     filename: String,
     content: Vec<u8>,
     file_type: String,
-) -> Result<String, String> {
-    save_export_bytes(&app, &filename, &content, &file_type)
+) -> Result<Option<String>, String> {
+    let suffix = crate::export_file::extension(&file_type)?;
+    tokio::task::spawn_blocking(move || save_export(&app, &filename, suffix, || Ok(content)))
+        .await
+        .map_err(|error| format!("导出任务执行失败：{error}"))?
 }
 
 #[tauri::command]
@@ -511,11 +535,12 @@ pub async fn export_pdf_with_typst(
     filename: String,
     typst_source: String,
     images: Option<Vec<Vec<u8>>>,
-) -> Result<String, String> {
+) -> Result<Option<String>, String> {
     tokio::task::spawn_blocking(move || {
-        let pdf_bytes =
-            compile_typst_source_to_pdf(&typst_source, images.unwrap_or_default()).map_err(|error| error.to_string())?;
-        save_export_bytes(&app, &filename, &pdf_bytes, "pdf")
+        save_export(&app, &filename, "pdf", || {
+            compile_typst_source_to_pdf(&typst_source, images.unwrap_or_default())
+                .map_err(|error| error.to_string())
+        })
     })
     .await
     .map_err(|error| format!("PDF 导出任务执行失败: {}", error))?
@@ -540,14 +565,45 @@ fn export_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|error| format!("无法获取导出目录: {}", error))
 }
 
-fn save_export_bytes(
+#[cfg(desktop)]
+fn save_export(
     app: &AppHandle,
     filename: &str,
-    content: &[u8],
-    file_type: &str,
-) -> Result<String, String> {
-    crate::export_file::save_bytes(&export_dir(app)?, filename, content, file_type)
-        .map(|path| path.to_string_lossy().into_owned())
+    suffix: &str,
+    generate: impl FnOnce() -> Result<Vec<u8>, String>,
+) -> Result<Option<String>, String> {
+    static EXPORT_IN_PROGRESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _export = EXPORT_IN_PROGRESS.try_lock().map_err(|_| "请先完成当前导出".to_owned())?;
+    let extension = suffix.rsplit('.').next().unwrap_or(suffix);
+    let mut dialog = app.dialog().file()
+        .set_title("另存为")
+        .set_file_name(format!("{}.{suffix}", crate::export_file::sanitize_filename(filename)))
+        .add_filter(extension.to_ascii_uppercase(), &[extension]);
+    if let Ok(directory) = app.path().document_dir() {
+        if directory.is_dir() {
+            dialog = dialog.set_directory(directory);
+        }
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    let Some(selected) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = selected.into_path().map_err(|error| error.to_string())?;
+    let path = crate::export_file::save_selected(&path, &generate()?, extension)?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+#[cfg(not(desktop))]
+fn save_export(
+    app: &AppHandle,
+    filename: &str,
+    suffix: &str,
+    generate: impl FnOnce() -> Result<Vec<u8>, String>,
+) -> Result<Option<String>, String> {
+    let path = crate::export_file::save_with_extension(&export_dir(app)?, filename, &generate()?, suffix)?;
+    Ok(Some(path.to_string_lossy().into_owned()))
 }
 
 #[cfg(target_os = "android")]

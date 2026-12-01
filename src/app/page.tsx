@@ -6,10 +6,10 @@ import { useRetained } from '@/lib/useRetained';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSONContent } from '@tiptap/core';
 import type { Editor as TiptapEditor } from '@tiptap/react';
+import { AllSelection } from '@tiptap/pm/state';
 import { onBackButtonPress } from '@tauri-apps/api/app';
 import {
   ChevronRight,
-  ArrowLeft,
   Info,
   History,
   GitCompareArrows,
@@ -36,6 +36,8 @@ import { documentPath } from '@/lib/documentNavigation';
 import { ContextMenu, dismissContextMenu, type ContextMenuItem } from '@/components/ContextMenu';
 import { InputModal } from '@/components/InputModal';
 import { SearchModal } from '@/components/SearchModal';
+import { WritingFontDialog } from '@/components/WritingFontDialog';
+import { parseMarkdownLists, textParagraphs } from '@/lib/markdownLists';
 import { useTheme } from '@/components/ThemeProvider';
 import { useToast } from '@/components/ToastProvider';
 import {
@@ -72,6 +74,7 @@ import {
 import { AppLink, useRouter } from '@/lib/router';
 import type { ThemeId } from '@/lib/themes';
 import { isMobile } from '@/lib/platform';
+import { isTauriRuntime } from '@/lib/tauriWindow';
 import { DesktopHomeShell } from './home/DesktopHomeShell';
 import { MobileHomeShell } from './home/MobileHomeShell';
 import { MobileSheet } from '@/components/MobileSheet';
@@ -301,6 +304,7 @@ export default function HomePage() {
     };
   }, [editorInstance, currentDocument?.id, currentDocument?.account_scope]);
   const [showSearchModal, setShowSearchModal] = useState(false);
+  const [showWritingFonts, setShowWritingFonts] = useState(false);
   const [replaceDialogOpen, setReplaceDialogOpen] = useState(false);
   const [replaceFindValue, setReplaceFindValue] = useState('');
   const [replaceNextValue, setReplaceNextValue] = useState('');
@@ -483,7 +487,7 @@ export default function HomePage() {
     });
   }, [filteredDocuments]);
 
-  const handleSelectDocument = useCallback(async (id: string) => {
+  const handleSelectDocument = useCallback(async (id: string, keepExplorerPosition = false) => {
     selectionIntentRef.current = id;
     try {
       if (selectedIdRef.current) await documentDrafts.flush(selectedIdRef.current);
@@ -496,7 +500,7 @@ export default function HomePage() {
       setDocumentTags(detail.tags);
       setTagDraft('');
       setHistoryDocument(null);
-      setExplorerFolderId(detail.parent_id);
+      if (!keepExplorerPosition) setExplorerFolderId(detail.parent_id);
       setSidebarOpen(false);
     } catch {
       if (selectionIntentRef.current === id) selectionIntentRef.current = selectedIdRef.current;
@@ -560,17 +564,12 @@ export default function HomePage() {
   const handlePersistMetadata = useCallback(
     async (nextContent: JSONContent = content, nextTagList: string[] = documentTags) => {
       if (!currentDocument) return;
-      const title =
-        extractPlainText(nextContent.content?.find((node) => node.type === 'heading')) ||
-        currentDocument.title ||
-        'Untitled';
 
       setDocumentTags(nextTagList);
       documentDrafts.queue({
         id: currentDocument.id,
         account_scope: currentDocument.account_scope,
         content_generation: currentDocument.content_generation,
-        title,
         content_json: JSON.stringify(nextContent),
         plain_text: extractPlainText(nextContent),
         tags: nextTagList,
@@ -642,6 +641,7 @@ export default function HomePage() {
           const markdown = exportToMarkdown(content);
           savedPath = await saveMarkdownExport(filename, markdown);
         }
+        if (savedPath === null && isTauriRuntime()) return false;
         if (options?.share && savedPath) {
           toast.info('正在打开系统分享面板...', 1800);
           await shareExportFile(savedPath, format, filename);
@@ -845,7 +845,11 @@ export default function HomePage() {
               if (!navigator.clipboard?.readText) throw new Error('请长按正文，使用系统菜单粘贴');
               const pasted = await navigator.clipboard.readText();
               if (!pasted || target.isDestroyed || !target.isEditable || getCachedAccountScope() !== scope || !target.state.doc.eq(snapshot)) return;
-              target.chain().focus().insertContentAt({ from: selection.from, to: selection.to }, pasted.split('\n').map(text => ({ type: 'paragraph', content: text ? [{ type: 'text', text }] : [] }))).run();
+              const plain = pasted.replace(/\r\n?/g, '\n');
+              const structured = selection.$from.depth === 1 && selection.$from.parent.type.name === 'paragraph'
+                ? parseMarkdownLists(plain)
+                : null;
+              target.chain().focus().insertContentAt({ from: selection.from, to: selection.to }, structured ?? textParagraphs(plain)).run();
             } catch { toast.info('请长按正文，使用系统菜单粘贴'); }
           })();
           return;
@@ -869,6 +873,29 @@ export default function HomePage() {
           return;
         case 'replace':
           setReplaceDialogOpen(true);
+          return;
+        case 'convertMarkdownLists': {
+          if (!editorInstance || editorInstance.isDestroyed || !editorInstance.isEditable) return;
+          const { doc, selection } = editorInstance.state;
+          const wholeDocument = selection instanceof AllSelection;
+          if (selection.empty || (!wholeDocument && (selection.$from.depth !== 1 || selection.$to.depth !== 1))) {
+            toast.info('请选择含 Markdown 列表的正文段落');
+            return;
+          }
+          const from = wholeDocument ? 0 : selection.$from.before(1);
+          const to = wholeDocument ? doc.content.size : selection.$to.after(1);
+          let plainParagraphs = true;
+          doc.nodesBetween(from, to, (node, _pos, parent) => {
+            if ((parent === doc && node.type.name !== 'paragraph') || (node.isInline && node.marks.length)) plainParagraphs = false;
+            return plainParagraphs;
+          });
+          const blocks = plainParagraphs ? parseMarkdownLists(doc.textBetween(from, to, '\n', node => node.type.name === 'hardBreak' ? '\n' : '')) : null;
+          if (!blocks) { toast.info('选区中没有可转换的纯文本 Markdown 列表'); return; }
+          editorInstance.chain().focus().insertContentAt({ from, to }, blocks).run();
+          return;
+        }
+        case 'writingFont':
+          setShowWritingFonts(true);
           return;
         case 'theme:arcane':
         case 'theme:terminal':
@@ -1007,6 +1034,15 @@ export default function HomePage() {
     [content, currentDocument, documentTags, handlePersistMetadata, toast]
   );
 
+  const moveNode = useCallback(async (source: DocumentSummary, targetParentId: string | null) => {
+    await documentDrafts.flushAll();
+    if (getCachedAccountScope() !== source.account_scope) throw new Error('文档空间已切换，请重新选择文档');
+    const updated = await moveDocument(source.id, targetParentId, source.account_scope);
+    if (getCachedAccountScope() !== source.account_scope) return null;
+    if (selectedIdRef.current === updated.id && updated.node_kind === 'document') setCurrentDocument(updated);
+    return updated;
+  }, []);
+
   const handleDropNode = useCallback(
     async (sourceId: string, targetParentId: string | null) => {
       const dragged = documents.find((document) => document.id === sourceId) ?? null;
@@ -1015,34 +1051,29 @@ export default function HomePage() {
       }
 
       try {
-        const updated = await moveDocument(dragged.id, targetParentId);
-        if (currentDocument?.id === updated.id && updated.node_kind === 'document') {
-          setCurrentDocument(updated);
-        }
-        toast.success('节点已移动');
-        await refresh(currentDocument?.id ?? updated.id);
-        await triggerAutoSync('drag-move', false, updated.id);
+        const updated = await moveNode(dragged, targetParentId);
+        if (!updated) return;
+        await refresh(selectedIdRef.current);
+        toast.success('已移动到目标分组');
+        void triggerAutoSync('drag-move', false, selectedIdRef.current);
       } catch (error) {
         toast.error(error instanceof Error ? error.message : String(error));
       }
     },
-    [currentDocument?.id, documents, refresh, toast, triggerAutoSync]
+    [documents, moveNode, refresh, toast, triggerAutoSync]
   );
 
   const handleMoveBySelection = useCallback(async (source: DocumentSummary, targetParentId: string | null) => {
     if (source.parent_id === targetParentId) return;
-    await documentDrafts.flushAll();
-    if (getCachedAccountScope() !== source.account_scope) throw new Error('文档空间已切换，请重新选择文档');
-    const updated = await moveDocument(source.id, targetParentId);
-    if (getCachedAccountScope() !== source.account_scope) return;
-    if (currentDocument?.id === updated.id && updated.node_kind === 'document') setCurrentDocument(updated);
+    const updated = await moveNode(source, targetParentId);
+    if (!updated) return;
     setExplorerFolderId(targetParentId);
     setSelectedStatus(updated.status === 'trashed' ? 'trashed' : 'active');
     setSelectedTag(null);
-    await refresh(currentDocument?.id ?? (updated.node_kind === 'document' ? updated.id : null));
+    await refresh(selectedIdRef.current ?? (updated.node_kind === 'document' ? updated.id : null));
     toast.success('已移动到目标分组');
     void triggerAutoSync('move', false, updated.id);
-  }, [currentDocument?.id, refresh, toast, triggerAutoSync]);
+  }, [moveNode, refresh, toast, triggerAutoSync]);
 
   const removeTag = useCallback(
     async (tagName: string) => {
@@ -1056,6 +1087,7 @@ export default function HomePage() {
   );
 
   const closeTopMobileLayer = useCallback(() => {
+    if (showWritingFonts) { setShowWritingFonts(false); return true; }
     if (letterStudio?.open) {
       if (!letterBusy.current) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       return true;
@@ -1123,6 +1155,7 @@ export default function HomePage() {
     renameTarget,
     replaceDialogOpen,
     showSearchModal,
+    showWritingFonts,
     sidebarMenu,
     sidebarOpen,
     historyDocument,
@@ -1256,20 +1289,6 @@ export default function HomePage() {
                   ))}
                 </div>
 
-                {selectedStatus !== 'favorites' && (
-                  <nav aria-label="分组位置" className="mb-2 flex flex-wrap items-center gap-1 border-b pb-2 text-xs" style={{ borderColor: border }}>
-                    {explorerFolderId && <button type="button" aria-label="返回上一级分组" className="p-2"
-                      onClick={() => setExplorerFolderId(documents.find(item => item.id === explorerFolderId)?.parent_id ?? null)}><ArrowLeft size={14} /></button>}
-                    <button type="button" className="px-1 py-2 hover:underline" onClick={() => setExplorerFolderId(null)}>文档库</button>
-                    {folderPath.map((item, index) => <React.Fragment key={item.id}>
-                      <ChevronRight size={12} className="opacity-40" />
-                      <button type="button" aria-current={index === folderPath.length - 1 ? 'location' : undefined}
-                        className="max-w-32 truncate px-1 py-2 hover:underline" title={item.title}
-                        onClick={() => setExplorerFolderId(item.id)}>{item.title}</button>
-                    </React.Fragment>)}
-                  </nav>
-                )}
-
                 {selectedStatus === 'favorites' ? (
                   filteredDocuments.length === 0 ? (
                     <div className="px-3 py-2 text-[12px]" style={{ color: muted }}>还没有收藏文档</div>
@@ -1295,11 +1314,13 @@ export default function HomePage() {
                       ))}
                     </div>
                   )
-                ) : filteredDocuments.length === 0 ? (
-                  <div className="px-3 py-2 text-[12px]" style={{ color: muted }}>这一栏暂时是空的</div>
                 ) : (
                   <DocumentExplorerTree
                     documents={filteredDocuments}
+                    allDocuments={documents}
+                    dragEnabled={!mobile}
+                    folderPath={folderPath}
+                    onOpenFolder={setExplorerFolderId}
                     rootParentId={explorerFolderId}
                     selectedId={selectedId}
                     expandedFolders={mobile ? new Set() : expandedFolders}
@@ -1315,7 +1336,7 @@ export default function HomePage() {
                         return next;
                       });
                     }}
-                    onSelectDocument={(id) => void handleSelectDocument(id)}
+                    onSelectDocument={(id) => void handleSelectDocument(id, !mobile)}
                     onNodeContextMenu={openDocumentMenu}
                     onMoveNode={handleDropNode}
                   />
@@ -1325,7 +1346,7 @@ export default function HomePage() {
               </ExplorerSection>
             </div>
             <nav aria-label="个人入口" className="library-footer">
-              <AppLink href="/account" className="library-account"><UserRound size={17} /><span>{appState?.account_mode === 'authenticated' ? '我的账号' : '登录或注册'}</span></AppLink>
+              <AppLink href="/account" className="library-account"><UserRound size={17} /><span>{appState && appState.account_mode !== 'guest' ? '我的账号' : '登录或注册'}</span></AppLink>
               <AppLink href="/settings" aria-label="设置" className="ui-icon-button"><Settings2 size={18} /></AppLink>
             </nav>
           </div>
@@ -1481,6 +1502,8 @@ export default function HomePage() {
       }}
     >
       {isMobileLayout ? renderMobileShell() : renderDesktopShell()}
+
+      <WritingFontDialog open={showWritingFonts} onClose={() => setShowWritingFonts(false)} />
 
       <SearchModal
         isOpen={showSearchModal}

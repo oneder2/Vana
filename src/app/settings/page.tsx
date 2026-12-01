@@ -11,6 +11,7 @@ import {
 import { PreferencesLayout } from '@/components/PreferencesLayout';
 import { getAllThemes } from '@/lib/themes';
 import { SpaceBackupPanel } from '@/components/SpaceBackupPanel';
+import { ReleaseUpdatesSection } from '@/components/ReleaseUpdates';
 import { useTheme } from '@/components/ThemeProvider';
 import { useToast } from '@/components/ToastProvider';
 import {
@@ -149,6 +150,8 @@ export default function SettingsPage() {
           </section>
 
           {appState && <SpaceBackupPanel scope={appState.account_scope} disabled={busy} onBusyChange={setBusy} onImported={refresh} />}
+
+          <ReleaseUpdatesSection />
 
           <Disclosure className="preference-section advanced-settings" title={<>高级设置</>}>
             <div className="mt-5 space-y-6">

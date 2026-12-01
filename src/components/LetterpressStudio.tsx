@@ -7,6 +7,7 @@ import { useDialogFocus } from '@/lib/useDialogFocus';
 import { FONTS, FORMATS, MATERIALS, MAX_MARKS, MAX_TEXT, createMark, markLabel, parseLetter, type LetterDesign, type LetterMark, type MarkKind } from '@/lib/letterpress/model';
 import { loadLetterFonts, renderLetter, type LetterLayout } from '@/lib/letterpress/render';
 import { exportLetter, saveLetterRecipe } from '@/lib/letterpress/export';
+import { isTauriRuntime } from '@/lib/tauriWindow';
 import { markPosition } from '@/lib/letterpress/gesture';
 import { letterStyle } from '@/lib/textPlugins/styles';
 import { LETTER_LOCKS, rollLetter, type LetterLocks } from '@/lib/textPlugins/dice';
@@ -153,10 +154,11 @@ export default function LetterpressStudio({ initial, android, accountScope, onCl
         if (!onApply) return;
         await onApply(d); applied = true;
       } else {
-      const path = action === 'recipe' ? await saveLetterRecipe(d, android) : await exportLetter(d, action === 'share');
-      if (alive.current) setNotice(action === 'share' ? '已打开系统分享'
-        : action === 'recipe' && android ? '已打开信稿文件分享，可保存到文件应用'
-          : path ? `已保存：${path}` : action === 'recipe' ? '信稿文件已下载，可再次打开继续制作' : 'PNG 图片已下载');
+        const path = action === 'recipe' ? await saveLetterRecipe(d, android) : await exportLetter(d, action === 'share');
+        if (path === null && isTauriRuntime()) return;
+        if (alive.current) setNotice(action === 'share' ? '已打开系统分享'
+          : action === 'recipe' && android ? '已打开信稿文件分享，可保存到文件应用'
+            : path ? `已保存：${path}` : action === 'recipe' ? '信稿文件已下载，可再次打开继续制作' : 'PNG 图片已下载');
       }
     } catch (e) { if (alive.current) setError(`未能${action === 'share' ? '分享' : action === 'embed' ? '更新文档' : '保存'}：${e instanceof Error ? e.message : String(e)}`); }
     finally { busyRef.current = false; onBusyChange(false); if (alive.current) setBusy(false); }

@@ -1,5 +1,6 @@
-use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
+#[cfg(any(target_os = "android", test))]
+use std::{fs::{self, OpenOptions}, io::ErrorKind};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub fn extension(file_type: &str) -> Result<&'static str, String> {
@@ -29,16 +30,16 @@ pub fn sanitize_filename(title: &str) -> String {
     name
 }
 
-pub fn save_bytes(directory: &Path, title: &str, bytes: &[u8], file_type: &str) -> Result<PathBuf, String> {
+#[cfg(test)]
+fn save_bytes(directory: &Path, title: &str, bytes: &[u8], file_type: &str) -> Result<PathBuf, String> {
     let extension = extension(file_type)?;
     save_with_extension(directory, title, bytes, extension)
 }
 
-pub fn save_backup(directory: &Path, title: &str, json: &str) -> Result<PathBuf, String> {
-    save_with_extension(directory, title, json.as_bytes(), "vana-backup.json")
-}
+pub const BACKUP_SUFFIX: &str = "vana-backup.json";
 
-fn save_with_extension(directory: &Path, title: &str, bytes: &[u8], extension: &str) -> Result<PathBuf, String> {
+#[cfg(any(target_os = "android", test))]
+pub fn save_with_extension(directory: &Path, title: &str, bytes: &[u8], extension: &str) -> Result<PathBuf, String> {
     fs::create_dir_all(directory).map_err(|e| format!("创建导出目录失败: {e}"))?;
     let root = directory.canonicalize().map_err(|e| format!("无法访问导出目录: {e}"))?;
     let name = sanitize_filename(title);
@@ -59,6 +60,32 @@ fn save_with_extension(directory: &Path, title: &str, bytes: &[u8], extension: &
         }
     }
     Err("同名导出文件过多".into())
+}
+
+#[cfg(any(not(target_os = "android"), test))]
+pub fn save_selected(path: &Path, bytes: &[u8], extension: &str) -> Result<PathBuf, String> {
+    let name = path.file_name().ok_or("缺少导出文件名")?;
+    let parent = path.parent().filter(|dir| dir.is_absolute()).ok_or("导出位置无效")?;
+    let has_extension = path.extension().and_then(|part| part.to_str())
+        .is_some_and(|part| part.eq_ignore_ascii_case(extension));
+    let target = if has_extension {
+        path.to_owned()
+    } else {
+        let mut name = name.to_os_string();
+        name.push(format!(".{extension}"));
+        parent.join(name)
+    };
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|error| format!("无法在所选目录创建文件：{error}"))?;
+    temporary.write_all(bytes).and_then(|_| temporary.as_file().sync_all())
+        .map_err(|error| format!("保存导出文件失败：{error}"))?;
+    // The system dialog confirms replacement only for the exact path it returns.
+    if has_extension {
+        temporary.persist(&target)
+    } else {
+        temporary.persist_noclobber(&target)
+    }.map_err(|error| format!("保存导出文件失败：{}", error.error))?;
+    Ok(target)
 }
 
 pub fn validate_backup_path(directory: &Path, path: &Path) -> Result<PathBuf, String> {
@@ -85,6 +112,21 @@ pub fn validate_share_path(directory: &Path, path: &Path, file_type: &str) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_names_keep_the_requested_location_and_avoid_unconfirmed_replacement() {
+        let root = tempfile::tempdir().unwrap();
+        let selected = root.path().join("改名后的创作");
+        let target = root.path().join("改名后的创作.md");
+        assert_eq!(save_selected(&selected, b"first", "md").unwrap(), target);
+        assert!(!selected.exists());
+        assert!(save_selected(&selected, b"unconfirmed replacement", "md").is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"first");
+        assert_eq!(save_selected(&target, b"confirmed replacement", "md").unwrap(), target);
+        assert_eq!(fs::read(&target).unwrap(), b"confirmed replacement");
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    }
+
     #[test]
     fn letterpress_exports_preserve_png_bytes_and_recipe_without_overwriting() {
         let root = std::env::temp_dir().join(format!("vana-letterpress-{}", uuid::Uuid::new_v4()));
@@ -103,8 +145,8 @@ mod tests {
     #[test]
     fn backup_files_are_unique_and_only_controlled_backups_can_be_shared() {
         let root = std::env::temp_dir().join(format!("vana-backup-file-{}", uuid::Uuid::new_v4()));
-        let first = save_backup(&root, "../Vana", "{\"version\":1}").unwrap();
-        let second = save_backup(&root, "../Vana", "second").unwrap();
+        let first = save_with_extension(&root, "../Vana", b"{\"version\":1}", BACKUP_SUFFIX).unwrap();
+        let second = save_with_extension(&root, "../Vana", b"second", BACKUP_SUFFIX).unwrap();
         assert_ne!(first, second);
         assert_eq!(fs::read_to_string(&first).unwrap(), "{\"version\":1}");
         assert!(validate_backup_path(&root, &first).is_ok());

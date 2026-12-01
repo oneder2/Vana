@@ -1,11 +1,13 @@
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { invoke } from '@tauri-apps/api/core';
 import { shareExportFile } from '../export';
+import { isTauriRuntime } from '../tauriWindow';
+import { isMobile } from '../platform';
 import { parseLetter, type LetterDesign } from './model';
 import { letterPNG } from './render';
 
 async function save(blob: Blob, title: string, type: 'png' | 'json'): Promise<string | null> {
-  if (isTauri()) {
-    return invoke<string>('save_export_file', { filename: title, fileType: type, content: Array.from(new Uint8Array(await blob.arrayBuffer())) });
+  if (isTauriRuntime()) {
+    return invoke<string | null>('save_export_file', { filename: title, fileType: type, content: Array.from(new Uint8Array(await blob.arrayBuffer())) });
   }
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a'); anchor.href = url;
@@ -22,7 +24,7 @@ export async function exportLetter(design: LetterDesign, share = false): Promise
   const blob = await letterPNG(checked);
   const title = checked.title.trim() || 'Vana 信稿';
   const path = await save(blob, title, 'png');
-  if (share && path) await shareExportFile(path, 'png', title);
+  if (share && path && await isMobile()) await shareExportFile(path, 'png', title);
   return path;
 }
 

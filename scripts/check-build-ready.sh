@@ -32,9 +32,14 @@ PY
 npm run typecheck
 npm test
 python3 -m unittest discover -s tests -p local_linux_update_test.py
-CARGO_TARGET_DIR="${VANA_NATIVE_TEST_TARGET:-tests/native-core/target}" cargo test -j 2 --locked --manifest-path tests/native-core/Cargo.toml
+if [[ -n "${VANA_NATIVE_TEST_TARGET:-}" ]]; then
+    CARGO_TARGET_DIR="$VANA_NATIVE_TEST_TARGET" npm run test:native
+else
+    npm run test:native
+fi
 python3 scripts/test-supabase-protocol.py
 npm run build
+node scripts/dev-cache.mjs prepare
 cargo check -j 2 --locked --manifest-path src-tauri/Cargo.toml
 python3 scripts/check-app-icons.py
 python3 -m unittest discover -s website -p 'test_*.py'

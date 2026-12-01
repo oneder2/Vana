@@ -23,7 +23,7 @@ yarn-debug.log*
 yarn-error.log*
 
 # Tauri
-src-tauri/target/
+/src-tauri/target
 # NOTE: for application/binary projects, Cargo.lock should be committed for reproducible builds
 
 # IDE
@@ -53,13 +53,15 @@ Thumbs.db
 .kilocode/
 .augment/
 tsconfig.tsbuildinfo
-src-tauri/gen/android/.gradle/
+/src-tauri/gen/android/.gradle
 openspec/
 
-src-tauri/gen/android/app/build/
-src-tauri/gen/android/build/
+/src-tauri/gen/android/app/build
+/src-tauri/gen/android/build
 
-/tests/native-core/target/
+/tests/native-core/target
 
 # Kotlin incremental compiler cache
-src-tauri/gen/android/buildSrc/.kotlin/
+/src-tauri/gen/android/buildSrc/.kotlin
+/src-tauri/gen/android/buildSrc/.gradle
+/src-tauri/gen/android/buildSrc/build

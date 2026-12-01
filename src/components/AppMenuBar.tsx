@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ActionMenu } from './ActionMenu';
 import {
   Dice5, CircleHelp, ClipboardPaste, Copy, FileCode2, FileDown, FilePlus2, FileText, FolderInput,
-  FolderPlus, MessagesSquare, Palette, Plus, Redo2, Replace, Search, Scissors,
+  FolderPlus, List, MessagesSquare, Palette, Plus, Redo2, Replace, Search, Scissors, Type,
   ScrollText, Settings2, SquarePen, Terminal, Undo2, UserRound, WandSparkles, Wrench,
   type LucideIcon,
 } from 'lucide-react';
@@ -25,11 +25,13 @@ type MenuAction =
   | 'storyRoll'
   | 'copy'
   | 'paste'
+  | 'convertMarkdownLists'
   | 'cut'
   | 'undo'
   | 'redo'
   | 'search'
   | 'replace'
+  | 'writingFont'
   | 'theme:arcane'
   | 'theme:terminal'
   | 'theme:rusty'
@@ -63,12 +65,14 @@ const MENU_ITEMS: Record<MenuKey, MenuItem[]> = {
     { id: 'redo', label: '重做', icon: Redo2 },
     { id: 'search', label: '搜索', icon: Search },
     { id: 'replace', label: '替换', icon: Replace },
+    { id: 'convertMarkdownLists', label: '选区转为 Markdown 列表', icon: List },
   ],
   style: [
     { id: 'theme:arcane', label: '奥术', icon: WandSparkles },
     { id: 'theme:terminal', label: '代码', icon: Terminal },
     { id: 'theme:rusty', label: '废土', icon: Wrench },
     { id: 'theme:vellum', label: '极简', icon: FileText },
+    { id: 'writingFont', label: '正文字体', icon: Type },
   ],
 };
 

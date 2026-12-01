@@ -126,7 +126,7 @@ pub fn validate(content: &str) -> Result<()> {
                             kind == "orderedList"
                                 && value
                                     .as_i64()
-                                    .map(|n| (1..=1_000_000_000).contains(&n))
+                                    .map(|n| (0..=1_000_000_000).contains(&n))
                                     .unwrap_or(false)
                         }
                         "type" => {

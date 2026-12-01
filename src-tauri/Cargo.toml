@@ -1,6 +1,6 @@
 [package]
 name = "vana"
-version = "0.8.1"
+version = "0.8.2"
 edition = "2021"
 
 [lib]
@@ -9,6 +9,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 tauri = { version = "2.0.0", features = [] }
+tauri-plugin-opener = "=2.5.3"
 tauri-plugin-store = "2.0.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -33,6 +34,10 @@ typst-pdf = "0.14.2"
 typst-as-lib = { version = "0.15.4", features = ["typst-kit-fonts", "typst-kit-embed-fonts"] }
 jni = "0.21"
 ndk-context = "0.1"
+tempfile = "3"
+
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dependencies]
+tauri-plugin-dialog = "=2.6.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3.6", features = ["sync-secret-service", "crypto-rust", "vendored"] }

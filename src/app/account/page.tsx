@@ -17,12 +17,24 @@ export default function AccountPage() {
   const [notice, setNotice] = useState('');
   const [credentialError, setCredentialError] = useState('');
 
-  async function refresh() {
+  async function refresh(expectSignedIn = false) {
     const next = await getAppState();
     setState(next);
     setCredentialError('');
-    try { await getSupabaseSession(); }
-    catch (error) { setCredentialError(error instanceof Error ? error.message : String(error)); }
+    if (next.account_mode === 'guest') {
+      if (expectSignedIn) throw new Error('本机未能确认登录状态，请重试。');
+      return false;
+    }
+    try {
+      const session = await getSupabaseSession();
+      if (!session?.access_token || session.user_id !== next.account_user_id) {
+        throw new Error('本机登录会话缺失或已切换');
+      }
+      return true;
+    } catch (error) {
+      setCredentialError(error instanceof Error ? error.message : String(error));
+      return false;
+    }
   }
 
   async function load() {
@@ -47,21 +59,27 @@ export default function AccountPage() {
     void perform(async () => {
       if (mode === 'login') {
         await signInWithPassword(email.trim(), password);
-        await completeOnboarding(); await refresh(); setNotice('登录成功。');
+        if (await refresh(true)) setNotice('登录成功。');
       } else {
         const result = await signUpWithPassword(email.trim(), password);
-        await completeOnboarding(); await refresh();
         if (result.needsEmailConfirmation) {
+          await completeOnboarding();
+          await refresh();
           setMode('login'); setNotice('注册成功。请先到邮箱确认账号，再返回登录。');
-        } else { setNotice('注册并登录成功。'); }
+        } else if (await refresh(true)) {
+          setNotice('注册并登录成功。');
+        }
       }
       setPassword('');
     });
   }
 
-  const signedIn = state?.account_mode === 'authenticated';
+  const signedIn = !!state && state.account_mode !== 'guest';
+  const identity = credentialError ? '登录信息无法读取' : signedIn ? '已登录' : '访客';
   const configured = Boolean(state?.supabase.url && state.supabase.anon_key);
   const disabled = loading || busy || !state;
+  const submitLabel = mode === 'login' ? '登录账号' : '注册账号';
+  const submittingLabel = mode === 'login' ? '正在登录…' : '正在注册…';
 
   return <PreferencesLayout active="account" title="账号" description="在不同设备上，接着读，接着写。">
     {loading && <p role="status" className="preference-message"><Loader2 size={16} className="animate-spin" />正在读取账号…</p>}
@@ -70,10 +88,11 @@ export default function AccountPage() {
         <span className="account-avatar" aria-hidden="true"><UserRound size={24} strokeWidth={1.5} /></span>
         <div className="min-w-0">
           <h2 id="account-identity-title" className="break-words">{signedIn ? state.account_email || '已登录账号' : '本机写作'}</h2>
-          <p role="status" aria-label={`当前身份：${signedIn ? '已登录' : '访客'}`}>{signedIn ? '当前身份：已登录' : '当前身份：访客'}</p>
+          <p role="status">当前身份：{identity}</p>
         </div>
       </section>
       {signedIn ? <>
+        <AppLink href="/" className="ui-button ui-button-primary mt-5">继续写作<ArrowRight size={16} /></AppLink>
         {state.sync.last_error && <p role="alert" className="preference-error">账号文档暂时无法更新，联网后会自动重试。本机文档仍可使用。</p>}
         <section className="preference-section" aria-labelledby="account-local-title">
           <h2 id="account-local-title">带上本机文档</h2>
@@ -98,7 +117,7 @@ export default function AccountPage() {
         <form className="account-form" onSubmit={authenticate} aria-busy={busy}>
           <label className="ui-field"><span>邮箱</span><input type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} required value={email} disabled={busy} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" /></label>
           <label className="ui-field"><span>密码</span><input type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required value={password} disabled={busy} onChange={event => setPassword(event.target.value)} placeholder={mode === 'login' ? '输入密码' : '设置密码'} /></label>
-          <button type="submit" aria-label={mode === 'login' ? '登录账号' : '注册账号'} disabled={disabled || !configured} className="ui-button ui-button-primary w-full">{busy ? <Loader2 size={16} className="animate-spin" /> : <ArrowRight size={16} />}{busy ? '请稍候…' : mode === 'login' ? '登录' : '注册账号'}</button>
+          <button type="submit" aria-label={busy ? submittingLabel : submitLabel} disabled={disabled || !configured} className="ui-button ui-button-primary w-full">{busy ? <Loader2 size={16} className="animate-spin" /> : <ArrowRight size={16} />}{busy ? submittingLabel : submitLabel}</button>
         </form>
         {!configured && <p className="preference-description mt-4">账号服务暂不可用。可先<AppLink href="/" className="ui-text-link">开始本机写作</AppLink>，或到<AppLink href="/settings" className="ui-text-link">设置</AppLink>连接服务。</p>}
       </section>}
@@ -106,6 +125,5 @@ export default function AccountPage() {
     {credentialError && <p role="alert" className="preference-error">登录信息无法读取：{credentialError}。请解锁系统凭据库或重新登录，本机文档仍可使用。</p>}
     {error && <div role="alert" className="preference-error">{error}{!state && !loading && <button className="ui-text-link ml-3" onClick={() => void load()}>重新读取</button>}</div>}
     {notice && <p role="status" className="preference-message"><Check size={17} />{notice}</p>}
-    {signedIn && <AppLink href="/" className="ui-button ui-button-quiet mt-5">继续写作<ArrowRight size={16} /></AppLink>}
   </PreferencesLayout>;
 }

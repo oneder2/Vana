@@ -101,24 +101,26 @@ export function DesktopDocumentEditor({
         </div>
       </div>}
 
-      <div className="min-h-0 flex-1 overflow-hidden p-0 md:p-3">
-        {currentDocument && (
-          <Editor
-            key={`${currentDocument.account_scope}:${currentDocument.id}`}
-            filePath={currentDocument.id}
-            accountScope={currentDocument.account_scope}
-            contentGeneration={currentDocument.content_generation}
-            initialContent={content}
-            tags={documentTags}
-            mobile={false}
-            readOnly={readOnly}
-            onLetterpress={onLetterpress}
-            onEditorReady={onEditorReady}
-            onContentChange={onContentChange}
-            onPersistError={onPersistError}
-            onPersisted={onPersisted}
-          />
-        )}
+      <div className="flex min-h-0 flex-1 overflow-hidden p-0 md:p-3">
+        <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+          {currentDocument && (
+            <Editor
+              key={`${currentDocument.account_scope}:${currentDocument.id}`}
+              filePath={currentDocument.id}
+              accountScope={currentDocument.account_scope}
+              contentGeneration={currentDocument.content_generation}
+              initialContent={content}
+              tags={documentTags}
+              mobile={false}
+              readOnly={readOnly}
+              onLetterpress={onLetterpress}
+              onEditorReady={onEditorReady}
+              onContentChange={onContentChange}
+              onPersistError={onPersistError}
+              onPersisted={onPersisted}
+            />
+          )}
+        </div>
       </div>
     </section>
   );
